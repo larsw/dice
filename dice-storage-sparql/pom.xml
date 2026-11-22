@@ -17,6 +17,8 @@
 
     <properties>
         <jena.version>6.2.0</jena.version>
+        <!-- jena-vector (github.com/larsw/jena-vector-module) is not published: install it locally to use -Pjena-vector -->
+        <jena-vector.version>0.1.0-SNAPSHOT</jena-vector.version>
     </properties>
 
     <dependencies>
@@ -192,4 +194,25 @@
         </plugins>
     </build>
 
+
+    <profiles>
+        <!--
+          Runs the tests of the jena-vector index (JenaVectorQueryIndex) against real jena-vector datasets, embedded
+          and served by Fuseki. The main code needs no jena-vector classes: it only sends vec:query in SPARQL, and
+          an embedded vector dataset is built from an assembler file. Without the profile those tests skip.
+            (cd jena-vector-module && ./mvnw install -DskipTests)
+            ./mvnw -B -pl dice-storage-sparql -Pjena-vector test
+        -->
+        <profile>
+            <id>jena-vector</id>
+            <dependencies>
+                <dependency>
+                    <groupId>org.apache.jena</groupId>
+                    <artifactId>jena-vector</artifactId>
+                    <version>${jena-vector.version}</version>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
 </project>

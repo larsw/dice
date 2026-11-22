@@ -111,6 +111,9 @@ class SparqlPropositionRepository @JvmOverloads constructor(
 
     private val logger = LoggerFactory.getLogger(SparqlPropositionRepository::class.java)
 
+    /** The index this repository writes to: none when the store keeps its own index in step. */
+    private val writableIndex: PropositionVectorIndex? = vectorIndex?.takeUnless { it.maintainedByStore }
+
     /** Insertion order of provenance entries; monotonic per process, ordered across processes by time. */
     private val provenanceSeq = AtomicLong(System.currentTimeMillis() * 1000)
 
@@ -165,7 +168,8 @@ class SparqlPropositionRepository @JvmOverloads constructor(
      * Candidates for a similarity search, scored by [score]: from [vectorIndex] when there is one and its
      * candidates suffice, otherwise from an exact scan of everything the query admits.
      *
-     * The index is used only while it is in step with the store for [contexts] (same entry count). It is
+     * An index the repository writes to is used only while it is in step with the store for [contexts] (same
+     * entry count); an index the store maintains is trusted to be. Either is
      * asked for [OVERFETCH] times [k] neighbours within [contexts]; those are checked against
      * the whole query in SPARQL. The result is the exact scan's result whenever the index's neighbour order
      * is exact: either the index returned fewer than it was asked for (it holds no more in scope, so every
@@ -181,12 +185,19 @@ class SparqlPropositionRepository @JvmOverloads constructor(
         score: (Map<String, FloatArray>) -> List<T>,
     ): List<T> {
         val index = vectorIndex
-        if (index != null && inStep(index, contexts)) {
+        if (index != null && (index.maintainedByStore || inStep(index, contexts))) {
             val page = k * OVERFETCH
-            val ids = index.nearest(query, contexts, page)
-            val surviving = score(admitted(compiled, asOf, ids))
-            if (ids.size < page || surviving.size >= k) return surviving
-            logger.debug("Vector index candidates insufficient ({} of {}); scanning", surviving.size, k)
+            val ids = try {
+                index.nearest(query, contexts, page)
+            } catch (e: RuntimeException) {
+                logger.warn("Vector index search failed; scanning instead", e)
+                null
+            }
+            if (ids != null) {
+                val surviving = score(admitted(compiled, asOf, ids))
+                if (ids.size < page || surviving.size >= k) return surviving
+                logger.debug("Vector index candidates insufficient ({} of {}); scanning", surviving.size, k)
+            }
         }
         return score(admitted(compiled, asOf, null))
     }
@@ -215,9 +226,13 @@ class SparqlPropositionRepository @JvmOverloads constructor(
         return vectors.filterKeys { it in keep }
     }
 
-    /** Rebuilds [vectorIndex] from the stored vectors, for a fresh or out-of-step index. Returns the entries indexed. */
+    /**
+     * Rebuilds [vectorIndex] from the stored vectors, for a fresh or out-of-step index. Returns the entries
+     * indexed. An index the store maintains is rebuilt on the store's side (jena-vector's `VectorIndexer`),
+     * so this returns 0 for it.
+     */
     fun rebuildVectorIndex(): Int {
-        val index = vectorIndex ?: return 0
+        val index = writableIndex ?: return 0
         index.clear(null)
         val entries = sparql.select("${D.PREFIXES}SELECT ?id ?ctx ?emb WHERE { GRAPH ?g { ?p dice:id ?id ; dice:contextId ?ctx ; dice:embedding ?emb } }")
             .map { Triple(it.getLiteral("id").string, it.getLiteral("ctx").string, VectorCodec.decode(it.getLiteral("emb").lexicalForm)) }
@@ -226,7 +241,7 @@ class SparqlPropositionRepository @JvmOverloads constructor(
     }
 
     private fun indexAll(entries: List<Pair<Proposition, FloatArray?>>) {
-        val index = vectorIndex ?: return
+        val index = writableIndex ?: return
         entries.filter { it.second == null }.forEach { index.delete(it.first.id) }
         index.upsertAll(entries.mapNotNull { (p, v) -> v?.let { Triple(p.id, p.contextId.value, it) } })
     }
@@ -578,19 +593,19 @@ class SparqlPropositionRepository @JvmOverloads constructor(
                 linksWhere("?l dice:propositionId ${D.nt(D.str(id))} ."),
             ).joinToString(" ;\n"),
         )
-        vectorIndex?.delete(id)
+        writableIndex?.delete(id)
         return true
     }
 
     override fun clearAll(): Int =
-        clearWhere("FILTER(STRSTARTS(STR(?g), ${D.nt(D.str(D.CONTEXT_GRAPH_PREFIX))}))").also { vectorIndex?.clear(null) }
+        clearWhere("FILTER(STRSTARTS(STR(?g), ${D.nt(D.str(D.CONTEXT_GRAPH_PREFIX))}))").also { writableIndex?.clear(null) }
 
     /** A context's propositions are exactly its named graph, so clearing a context drops the graph. */
     override fun clearByContext(contextId: String): Int {
         val graph = D.nt(D.contextGraph(contextId))
         val n = countWhere("GRAPH $graph { ?p a dice:Proposition }")
         sparql.update(D.PREFIXES + "DROP SILENT GRAPH $graph ;\n" + linksWhere("?l dice:contextId ${D.nt(D.str(contextId))} ."))
-        vectorIndex?.clear(contextId)
+        writableIndex?.clear(contextId)
         return n
     }
 
@@ -599,7 +614,7 @@ class SparqlPropositionRepository @JvmOverloads constructor(
             D.PREFIXES + "SELECT DISTINCT ?c WHERE { GRAPH ?g { ?any dice:contextId ?c FILTER(STRSTARTS(?c, ${D.nt(D.str(contextIdPrefix))})) } }",
         ).map { it.getLiteral("c").string }
         val n = clearWhere("FILTER EXISTS { GRAPH ?g { ?any dice:contextId ?c FILTER(STRSTARTS(?c, ${D.nt(D.str(contextIdPrefix))})) } }")
-        contexts.forEach { vectorIndex?.clear(it) }
+        contexts.forEach { writableIndex?.clear(it) }
         return n
     }
 

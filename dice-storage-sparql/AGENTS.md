@@ -28,7 +28,9 @@ over HTTP, or a TDB2 dataset in process. The design and its measurements are in
 - `PropositionRdfMapper` — proposition to triples and back (typed triples plus a JSON snapshot).
 - `PropositionQueryCompiler`, `DecaySparql`, `EntityGraphSparql` — `PropositionQuery`, effective
   confidence and entity-graph walks as SPARQL.
-- `PropositionVectorIndex`, `LuceneVectorIndex` — the optional nearest-neighbour index.
+- `PropositionVectorIndex`, `LuceneVectorIndex`, `JenaVectorQueryIndex` — the optional nearest-neighbour
+  index: Lucene beside the store, or the store's own jena-vector index asked through `vec:query`.
+- `SparqlVocabulary` — the layout version stamped in the dataset, and the upgrade from version 1.
 
 ## Rules that keep it correct
 
@@ -47,3 +49,10 @@ over HTTP, or a TDB2 dataset in process. The design and its measurements are in
 `./mvnw -B -pl dice-storage-sparql test` runs everything against an embedded Fuseki on a random port
 (`FusekiTestServer`), with no Docker. The secondary stores run DICE's conformance suites
 (`SparqlStoreContractTests.kt`). `SparqlBenchmarkTest` is off unless `-Ddice.bench=true`.
+
+The jena-vector tests (`SparqlJenaVectorIndexTest.kt`) need jena-vector on the test classpath, which only the
+profile `jena-vector` adds; without it they skip. jena-vector is not published, so install it first from
+[larsw/jena-vector-module](https://github.com/larsw/jena-vector-module):
+`./mvnw -B -pl dice-storage-sparql -Pjena-vector test`. No main or test code refers to jena-vector classes:
+the main code sends `vec:query` in SPARQL, and the tests build vector datasets from assembler descriptions
+(`JenaVectorTestSupport`).

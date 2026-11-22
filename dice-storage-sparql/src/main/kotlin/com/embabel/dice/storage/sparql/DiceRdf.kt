@@ -145,8 +145,12 @@ object DiceRdf {
     /** `rdf:JSON`, the RDF 1.2 datatype for JSON literals. */
     private const val RDF_JSON = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON"
 
-    /** Base64 of little-endian float32s. Not a standard datatype; Jena keeps unknown datatypes verbatim. */
-    private const val FLOAT32_VECTOR = NS + "float32Vector"
+    /**
+     * Base64 of little-endian float32s: jena-vector's `vec:float32`, so a dataset wrapped by jena-vector indexes
+     * the embeddings as they are written. Plain Jena keeps the literal verbatim as an unknown datatype.
+     * Layout version 1 used `dice:float32Vector` with the same lexical form ([SparqlVocabulary] upgrades it).
+     */
+    const val FLOAT32_VECTOR = "http://jena.apache.org/vector#float32"
 
     private fun term(local: String): Node = NodeFactory.createURI(NS + local)
 

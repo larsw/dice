@@ -124,4 +124,50 @@ class SparqlStorageAutoConfigurationTest {
         assertThrows<IllegalStateException> { SparqlVocabulary.check(connector) }
         SparqlVocabulary.check(SparqlConnector.dataset(org.apache.jena.query.DatasetFactory.createTxnMem()))
     }
+
+    @Test
+    fun `a layout version 1 dataset is upgraded in place, embeddings retyped`() {
+        val dataset = org.apache.jena.query.DatasetFactory.createTxnMem()
+        val connector = SparqlConnector.dataset(dataset)
+        val lexical = "AACAPwAAAAA=" // [1.0, 0.0]
+        connector.update(
+            "${DiceRdf.PREFIXES}INSERT DATA { GRAPH <${SparqlVocabulary.META_GRAPH}> { <urn:dice:meta:dataset> dice:vocabularyVersion 1 } " +
+                "GRAPH <urn:dice:context:c> { <urn:dice:proposition:p> dice:embedding \"$lexical\"^^dice:float32Vector } }",
+        )
+        SparqlVocabulary.check(connector)
+        val row = connector.select(
+            "${DiceRdf.PREFIXES}SELECT ?v ?e WHERE { GRAPH <${SparqlVocabulary.META_GRAPH}> { ?m dice:vocabularyVersion ?v } " +
+                "GRAPH ?g { ?p dice:embedding ?e } }",
+        ).single()
+        assertThat(row.getLiteral("v").int).isEqualTo(2)
+        assertThat(row.getLiteral("e").datatypeURI).isEqualTo("http://jena.apache.org/vector#float32")
+        assertThat(row.getLiteral("e").lexicalForm).isEqualTo(lexical)
+        SparqlVocabulary.check(connector) // idempotent
+    }
+
+    @Test
+    fun `the jena-vector index refuses to start on a store without one`() {
+        runner.withPropertyValues("embabel.dice.store.sparql.enabled=true", "embabel.dice.store.sparql.vector-index=jena-vector").run { context ->
+            assertThat(context).hasFailed()
+            assertThat(context.startupFailure).rootCause().hasMessageContaining("no jena-vector index")
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIf("com.embabel.dice.storage.sparql.JenaVectorTestSupport#isAvailable")
+    fun `an assembler file builds an embedded jena-vector dataset, and its index is wired`(@TempDir dir: Path) {
+        val file = dir.resolve("dice.ttl")
+        java.nio.file.Files.writeString(file, JenaVectorTestSupport.description(location = dir.resolve("tdb2").toString()))
+        runner.withPropertyValues(
+            "embabel.dice.store.sparql.enabled=true",
+            "embabel.dice.store.sparql.assembler=$file",
+            "embabel.dice.store.sparql.vector-index=jena-vector",
+        ).run { context ->
+            assertThat(context).hasNotFailed()
+            assertThat(context.getBean(PropositionVectorIndex::class.java)).isInstanceOf(JenaVectorQueryIndex::class.java)
+            assertThat(context.getBean(PlatformTransactionManager::class.java)).isInstanceOf(SparqlTransactionManager::class.java)
+            assertThat(com.embabel.dice.storage.sparql.Tdb2Maintenance.isCompactable(context.getBean(org.apache.jena.query.Dataset::class.java)))
+                .describedAs("TDB2 under the vector dataset is found for compaction").isTrue()
+        }
+    }
 }

@@ -35,6 +35,7 @@ import com.embabel.dice.spi.CollectorTraceStore
 import com.embabel.dice.storage.sparql.SparqlChunkHistoryStore
 import com.embabel.dice.storage.sparql.SparqlCollectorRecordStore
 import com.embabel.dice.storage.sparql.SparqlCollectorTraceStore
+import com.embabel.dice.storage.sparql.JenaVectorQueryIndex
 import com.embabel.dice.storage.sparql.LuceneVectorIndex
 import com.embabel.dice.storage.sparql.PropositionVectorIndex
 import com.embabel.dice.storage.sparql.SparqlConnector
@@ -51,6 +52,7 @@ import com.embabel.dice.storage.sparql.SparqlPropositionRunLinkStore
 import com.embabel.dice.storage.sparql.SparqlTransactionManager
 import com.embabel.dice.storage.sparql.SparqlVocabulary
 import org.apache.jena.query.Dataset
+import org.apache.jena.query.DatasetFactory
 import org.apache.jena.tdb2.TDB2Factory
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
@@ -69,9 +71,10 @@ import java.nio.file.Path
 /**
  * Settings of the SPARQL backend, under `embabel.dice.store.sparql`.
  *
- * Exactly one of [url] and [location] chooses where the data lives: [url] is a Fuseki dataset service
- * over HTTP; [location] is a TDB2 directory opened in process. With neither, an in-memory TDB2 dataset is
- * used, which does not survive a restart.
+ * One of [url], [assembler] and [location] chooses where the data lives: [url] is a Fuseki dataset service
+ * over HTTP; [assembler] is a Jena assembler file describing an embedded dataset (for example a jena-vector
+ * `vec:VectorDataset` over TDB2); [location] is a TDB2 directory opened in process. With none, an in-memory
+ * TDB2 dataset is used, which does not survive a restart.
  */
 @ApiStatus.Experimental
 @ConfigurationProperties("embabel.dice.store.sparql")
@@ -82,13 +85,24 @@ data class SparqlStoreProperties(
     val url: String? = null,
     /** A TDB2 directory, opened in process with full transactions. */
     val location: String? = null,
+    /**
+     * A Jena assembler file describing the embedded dataset, used instead of [location]. Its assemblers must be
+     * on the classpath: jena-vector and its Qdrant backend for a `vec:VectorDataset`, for example.
+     */
+    val assembler: String? = null,
+    /** The IRI of the dataset to build from [assembler]; needed only when the file describes several top-level resources. */
+    val assemblerDataset: String? = null,
     /** Remote only: accept per-request atomicity for writes made inside a Spring transaction. */
     val allowWritesInTransactions: Boolean = false,
     /** Evaluate effective confidence in SPARQL; turn off for a store without the XPath functions. */
     val decayInQuery: Boolean = true,
     /** The named graph of the projected entity graph. */
     val kgGraph: String = "urn:dice:kg",
-    /** `lucene` for a Lucene HNSW index beside the store (needs lucene-core); `none` scans exactly. */
+    /**
+     * `lucene` for a Lucene HNSW index beside the store (needs lucene-core); `jena-vector` for the store's own
+     * index, when the dataset is a jena-vector `vec:VectorDataset` (remote, or embedded through [assembler]);
+     * `none` scans exactly.
+     */
     val vectorIndex: String = "none",
     /** Directory of the Lucene index; in memory (rebuilt from the store at start) when unset. */
     val vectorIndexLocation: String? = null,
@@ -123,6 +137,10 @@ class SparqlStorageAutoConfiguration {
     @ConditionalOnMissingBean(Dataset::class)
     @ConditionalOnExpression("'\${embabel.dice.store.sparql.url:}'.isBlank()")
     fun sparqlDataset(properties: SparqlStoreProperties): Dataset {
+        properties.assembler?.takeIf { it.isNotBlank() }?.let { file ->
+            logger.info("DICE SPARQL backend: dataset assembled from {}", file)
+            return assembleDataset(file, properties.assemblerDataset?.takeIf { it.isNotBlank() })
+        }
         val location = properties.location?.takeIf { it.isNotBlank() }
         logger.info("DICE SPARQL backend: {}", location?.let { "TDB2 at $it" } ?: "in-memory TDB2 (not durable)")
         return if (location != null) TDB2Factory.connectDataset(location) else TDB2Factory.createDataset()
@@ -173,6 +191,16 @@ class SparqlStorageAutoConfiguration {
         return connector
     }
 
+    /** The store's own jena-vector index, checked at start: the store must answer `vec:query` with the embedding dimension. */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean(PropositionVectorIndex::class)
+    @ConditionalOnProperty(prefix = "embabel.dice.store.sparql", name = ["vector-index"], havingValue = "jena-vector")
+    fun sparqlJenaVectorIndex(connector: SparqlConnector, embeddingService: ObjectProvider<EmbeddingService>): PropositionVectorIndex =
+        JenaVectorQueryIndex(connector, embeddingService.ifAvailable?.dimensions).also { index ->
+            val settings = index.verify()
+            logger.info("DICE SPARQL vector index: the store's jena-vector index ({} dimensions, {})", settings.dimension, settings.metric)
+        }
+
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(PropositionVectorIndex::class)
     @ConditionalOnProperty(prefix = "embabel.dice.store.sparql", name = ["vector-index"], havingValue = "lucene")
@@ -190,8 +218,9 @@ class SparqlStorageAutoConfiguration {
     ): PropositionRepository {
         val index = vectorIndex.ifAvailable
         val repository = SparqlPropositionRepository(connector, embeddingService.ifAvailable, properties.decayInQuery, index)
-        // An index that does not match the store (new, in memory, or behind) is refilled from it.
-        if (index != null) logger.info("DICE SPARQL vector index rebuilt with {} entries", repository.rebuildVectorIndex())
+        // An index that does not match the store (new, in memory, or behind) is refilled from it. An index the
+        // store maintains is the store's to rebuild.
+        if (index != null && !index.maintainedByStore) logger.info("DICE SPARQL vector index rebuilt with {} entries", repository.rebuildVectorIndex())
         return repository
     }
 
@@ -253,4 +282,21 @@ class SparqlStorageAutoConfiguration {
         embeddingService: ObjectProvider<EmbeddingService>,
     ): NamedEntityDataRepository =
         SparqlNamedEntityDataRepository(connector, dictionary, embeddingService.ifAvailable, kgGraph = properties.kgGraph)
+
+    /**
+     * The dataset [resource] describes in the assembler [file]; without [resource], the one top-level resource
+     * (described, never referred to). A jena-vector file describes the vector dataset, the TDB2 dataset and the
+     * index; only the vector dataset is top level.
+     */
+    private fun assembleDataset(file: String, resource: String?): Dataset {
+        if (resource != null) return DatasetFactory.assemble(file, resource)
+        val model = org.apache.jena.riot.RDFDataMgr.loadModel(file)
+        val referenced = model.listObjects().toList().filter { it.isResource }.toSet()
+        val roots = model.listSubjects().toList().filter { it !in referenced && it.hasProperty(org.apache.jena.vocabulary.RDF.type) }
+        val root = roots.singleOrNull() ?: throw IllegalStateException(
+            "The assembler file $file describes ${roots.size} top-level resources ${roots.map { it.toString() }}; " +
+                "name the dataset with embabel.dice.store.sparql.assembler-dataset",
+        )
+        return DatasetFactory.assemble(root)
+    }
 }

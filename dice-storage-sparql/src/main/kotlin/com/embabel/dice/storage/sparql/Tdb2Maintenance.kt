@@ -16,6 +16,8 @@
 package com.embabel.dice.storage.sparql
 
 import org.apache.jena.query.Dataset
+import org.apache.jena.sparql.core.DatasetGraph
+import org.apache.jena.sparql.core.DatasetGraphWrapper
 import org.apache.jena.tdb2.DatabaseMgr
 import org.apache.jena.tdb2.sys.TDBInternal
 import org.jetbrains.annotations.ApiStatus
@@ -39,10 +41,20 @@ object Tdb2Maintenance {
 
     private val logger = LoggerFactory.getLogger(Tdb2Maintenance::class.java)
 
-    /** Whether [dataset] is a TDB2 database on disk, the only kind compaction applies to. */
+    /**
+     * Whether [dataset] is a TDB2 database on disk, the only kind compaction applies to, directly or under
+     * wrappers (a jena-vector or jena-text dataset over TDB2).
+     */
     @JvmStatic
     fun isCompactable(dataset: Dataset): Boolean =
-        TDBInternal.isTDB2(dataset.asDatasetGraph()) && !TDBInternal.getDatabaseContainer(dataset.asDatasetGraph()).location.isMem
+        tdb2(dataset)?.let { !TDBInternal.getDatabaseContainer(it).location.isMem } ?: false
+
+    /** The TDB2 dataset graph of [dataset], unwrapping wrappers; null when there is none. */
+    private fun tdb2(dataset: Dataset): DatasetGraph? {
+        var d: DatasetGraph? = dataset.asDatasetGraph()
+        while (d != null && !TDBInternal.isTDB2(d)) d = (d as? DatasetGraphWrapper)?.wrapped
+        return d
+    }
 
     /**
      * Compacts [dataset] and deletes the old generation. Writers wait while it runs; readers continue.
@@ -52,9 +64,10 @@ object Tdb2Maintenance {
     @JvmStatic
     fun compact(dataset: Dataset): Pair<Long, Long> {
         require(isCompactable(dataset)) { "Only a disk-backed TDB2 dataset can be compacted" }
-        val dir = Path.of(TDBInternal.getDatabaseContainer(dataset.asDatasetGraph()).location.directoryPath)
+        val tdb2 = tdb2(dataset)!!
+        val dir = Path.of(TDBInternal.getDatabaseContainer(tdb2).location.directoryPath)
         val before = sizeOf(dir)
-        DatabaseMgr.compact(dataset.asDatasetGraph(), true)
+        DatabaseMgr.compact(tdb2, true)
         val after = sizeOf(dir)
         logger.info("Compacted TDB2 at {}: {} MB -> {} MB", dir, before / MB, after / MB)
         return before to after

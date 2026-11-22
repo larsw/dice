@@ -24,12 +24,16 @@ import org.apache.jena.tdb2.TDB2Factory
  * One embedded Fuseki per test JVM, on a random port, serving two datasets: `/mem` (the transactional
  * in-memory dataset) and `/tdb2` (an in-memory TDB2 dataset, the storage a production Fuseki uses). Tests
  * talk to it over HTTP through [SparqlConnector.fuseki], so they exercise the real SPARQL protocol, with
- * no Docker.
+ * no Docker. With jena-vector on the test classpath it also serves `/vector`, a jena-vector dataset over
+ * in-memory TDB2 ([JenaVectorTestSupport]).
  */
 object FusekiTestServer {
 
     val memDataset: Dataset = DatasetFactory.createTxnMem()
     val tdb2Dataset: Dataset = TDB2Factory.createDataset()
+
+    /** A jena-vector dataset, when jena-vector is on the test classpath. */
+    val vectorDataset: Dataset? = if (JenaVectorTestSupport.isAvailable()) JenaVectorTestSupport.dataset() else null
 
     private val server: FusekiServer by lazy {
         FusekiServer.create()
@@ -37,6 +41,7 @@ object FusekiTestServer {
             .loopback(true)
             .add("/mem", memDataset)
             .add("/tdb2", tdb2Dataset)
+            .apply { vectorDataset?.let { add("/vector", it) } }
             .build()
             .start()
             .also { s -> Runtime.getRuntime().addShutdownHook(Thread { s.stop() }) }

@@ -22,10 +22,12 @@ embabel:
         enabled: true
         location: /var/lib/dice/tdb2      # embedded TDB2, full transactions
         # url: http://localhost:3030/dice  # or a Fuseki dataset service over HTTP
-        vector-index: lucene               # optional; default none (exact scan)
+        # assembler: /etc/dice/dataset.ttl # or an embedded dataset from a Jena assembler file
+        vector-index: lucene               # optional: lucene, jena-vector, or none (exact scan, the default)
 ```
 
-With neither `location` nor `url`, an in-memory TDB2 dataset is used, which does not survive a restart.
+With none of `location`, `url` and `assembler`, an in-memory TDB2 dataset is used, which does not survive a
+restart.
 `SparqlStorageAutoConfiguration` runs before DICE's own storage auto-configuration. Every store there
 backs off when a bean of its interface exists, so the SPARQL stores replace the in-memory ones. Every
 SPARQL bean backs off the same way, so an application can still replace any one of them.
@@ -62,7 +64,7 @@ val entities = SparqlNamedEntityDataRepository(connector, dataDictionary)
 | Spring Boot wiring | `SparqlStorageAutoConfiguration` | Embedded and remote contexts with DICE's own auto-configuration present |
 
 Tests run against an embedded Fuseki (`jena-fuseki-main`) on a random port, over the real SPARQL
-protocol, with no Docker: `./mvnw -B -pl dice-storage-sparql test` (283 tests; the opt-in benchmark and the cases that apply only to after-the-cut vector stores skip).
+protocol, with no Docker: `./mvnw -B -pl dice-storage-sparql test` (338 tests; the opt-in benchmark, the cases that apply only to after-the-cut vector stores and the jena-vector tests skip, 39 in all; with `-Pjena-vector`, 8 skip).
 
 ## The RDF model
 
@@ -154,6 +156,11 @@ The dataset's named graphs:
 | `urn:dice:audit` | The audit log |
 | `urn:dice:meta` | The dataset's layout version (`SparqlVocabulary`) |
 
+**Layout versions.** Version 2 types embeddings as `vec:float32` (`http://jena.apache.org/vector#float32`,
+base64 of little-endian float32s), so a jena-vector dataset indexes them (below). Version 1 used
+`dice:float32Vector` with the same lexical form. `SparqlVocabulary.check`, run at start, upgrades a version 1
+dataset in place in one update request: it retypes every embedding, then restamps the dataset.
+
 
 ## Reads and writes: SPARQL Update or Graph Store Protocol
 
@@ -176,7 +183,7 @@ conditional and claimed by a token in one request, and splitting them would give
 | Source-key collision check on `:Source` nodes | Source nodes in `urn:dice:sources`, checked before the write |
 | Native neighbourhood/path Cypher | One SPARQL query per hop length; paths stop at the first length with a row. Same ceiling (5), simple-path rule and context confinement |
 | Materialised `effectiveConfidence` plus decay tick | Computed live in SPARQL (below); `SparqlDecayManager` materialises the same value for outside readers |
-| Vector index on `Proposition.embedding` | Exact scan of the SPARQL-filtered candidates, or an optional Lucene HNSW index (below) |
+| Vector index on `Proposition.embedding` | Exact scan of the SPARQL-filtered candidates, an optional Lucene HNSW index beside the store, or the store's own jena-vector index over a vector database (below) |
 | Drivine joins the caller's transaction | Embedded: `SparqlTransactionManager`. Remote: refused by default (below) |
 | Lineage stores `MERGE` on natural keys | Record IRIs derived from the natural keys; replays update in place |
 
@@ -230,6 +237,47 @@ search scans exactly and logs a warning, and `rebuildVectorIndex()` refills it. 
 fewer than K candidates survive the rest of the filter, the search also falls back to the scan. The
 filtered-vector conformance suite passes with the index too. As with any HNSW index, a true neighbour
 can occasionally be missed.
+
+### The store's own index: jena-vector
+
+The Lucene index lives in the application, so with a remote Fuseki and several application instances each
+has its own copy, rebuilt from the store at start and kept in step only with that instance's writes.
+[jena-vector](https://github.com/larsw/jena-vector-module) moves the index to the store: a Fuseki (or
+embedded) dataset wrapped as a `vec:VectorDataset` mirrors every `dice:embedding` it commits into a vector
+database (Qdrant first, behind a small interface), inside the transaction that commits it, and answers the
+`vec:query` property function. `JenaVectorQueryIndex` (`vector-index: jena-vector`) only asks it:
+
+```sparql
+SELECT ?p ?score WHERE {
+  GRAPH <urn:dice:context:…> { (?p ?score) vec:query (dice:embedding "…"^^vec:float32 40) }
+} ORDER BY DESC(?score) LIMIT 40
+```
+
+- **Context filter inside the vector database.** Each DICE context is a named graph, and jena-vector filters by
+  the pattern's graph inside the nearest-neighbour search, so another context's near neighbours never crowd
+  out this one's. A search over every context uses the union graph.
+- **Same candidate handling as Lucene.** `4 × K` candidates, each checked against the whole query in SPARQL and
+  scored from the stored vector; too few survivors fall back to the exact scan. jena-vector also drops
+  candidates whose data is gone, so a failed index delete never shows.
+- **No count check, no rebuild from DICE.** The store keeps the index in step (`maintainedByStore`), so the
+  repository neither writes to it nor compares counts before each search. A rolled-back Spring transaction
+  on an embedded vector dataset leaves nothing in the index. After loading data around the store, rebuild on
+  the store's side with jena-vector's `VectorIndexer`.
+- **Checked at start.** jena-vector's `vec:dimension()` and `vec:metric()` report the index settings. Startup
+  fails when the store has none, or one whose dimension differs from the embedding service's; without the
+  check, a store lacking jena-vector would read `vec:query` as an ordinary triple pattern and find nothing. A
+  search that fails at run time logs a warning and scans exactly.
+
+Remote: run jena-vector-module's Docker image (Fuseki with jena-vector and the Qdrant backend) with
+`DATASET_NAME=dice`, `VECTOR_PREDICATES=https://embabel.com/dice/ns#embedding` and `VECTOR_DIMENSION` set to the
+embedding model's, and point `url` at `http://host:3030/dice`. Embedded: describe a `vec:VectorDataset` over TDB2
+in an assembler file and set `assembler`, with jena-vector and its Qdrant backend on the classpath. Compaction
+finds the TDB2 dataset under the wrapper.
+
+DICE has no compile dependency on jena-vector, which is not published. Its tests run under the Maven profile
+`jena-vector` (after installing jena-vector locally): the filtered-vector contract embedded and over HTTP, plus
+index behaviour (writes, deletes, clears, context filter, fallback, rollback, dimension check). Checked once by
+hand against the Docker image and a real Qdrant 1.20.2.
 
 ## Disk growth and compaction
 
@@ -329,6 +377,8 @@ the free space on the benchmark machine. Extrapolating linearly, 500k compacts t
 - **Audit participation.** `SparqlAuditLog` reports `BEST_EFFORT`. Under `SparqlTransactionManager` it
   could join the host transaction (`JOINS_HOST_TRANSACTION`), as the Neo4j log does.
 - **Scoped vector search** scans exactly; it does not use the vector index yet.
+- **jena-vector is unpublished.** Its tests need `-Pjena-vector` and a local install; publishing it (or
+  upstreaming it to Apache Jena) would let the default build run them.
 - **Store type switch.** The backend is switched on with `embabel.dice.store.sparql.enabled`, since
   `embabel.dice.store.type` is deprecated; DICE's own configuration still logs its "unknown type"
   warning only if `type` is set to something else.

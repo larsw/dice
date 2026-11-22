@@ -51,6 +51,13 @@ import java.nio.file.Path
 @ApiStatus.Experimental
 interface PropositionVectorIndex : Closeable {
 
+    /**
+     * Whether the store keeps this index in step by itself, as a jena-vector dataset does
+     * ([JenaVectorQueryIndex]). The repository then never writes to it and does not compare counts before
+     * using it; [upsert], [delete], [clear] and [count] are not called.
+     */
+    val maintainedByStore: Boolean get() = false
+
     fun upsert(id: String, contextId: String, vector: FloatArray)
 
     /** Many upserts; an index that commits per write overrides this to commit once. */

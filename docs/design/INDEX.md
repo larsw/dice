@@ -82,6 +82,9 @@ you need.
 
 - [durable-storage.md](durable-storage.md) — the `PropositionStore` SPI family, the durable Neo4j
   backend, dedup, and the decay tick.
+- [sparql-backend.md](sparql-backend.md) — the Apache Jena / SPARQL backend (`dice-storage-sparql`):
+  the RDF model, how each Neo4j guarantee carries over, transactions, live decay in SPARQL, vector
+  search, measurements against Neo4j, and what still differs. EXPERIMENTAL.
 - [events.md](events.md) — the domain events DICE emits (fact persisted, status changed, batch
   finished) and how they loosely couple the substrate to observers.
 - [web-api.md](web-api.md) — the opt-in REST surface over the pipeline, memory, and discovery

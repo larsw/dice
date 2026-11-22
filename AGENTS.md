@@ -13,6 +13,7 @@ DICE (Domain-Integrated Context Engineering) is a proposition-first knowledge su
 | `dice-ingestion` | Ingestion SPI (artifacts → chunks) with a content-hash dedup ledger so the same source isn't extracted twice |
 | `dice-metamodel` | Schema versioning: `MetamodelVersion` content-hash stamps over the governed types of a `DataDictionary`, `GovernedTypeSelector`, the `DeclaredSchemaSource` opt-in, and the `MetamodelVersionStore` contract. Pure JVM, with no dependency on `dice` |
 | `dice-store-conformance` | Abstract JUnit suites, one per store interface, that a backend's tests extend to check its store against the documented behaviour. JUnit is a compile dependency |
+| `dice-storage-sparql` | EXPERIMENTAL, not published: Apache Jena (Fuseki over HTTP, or TDB2 in process) implementation of every DICE store SPI, the entity graph (RDF 1.2), Spring transactions for embedded datasets, and its own auto-configuration (`embabel.dice.store.sparql.enabled=true`). `dice-starter-sparql` bundles it. Tests run an embedded Fuseki, no Docker. See [`dice-storage-sparql/AGENTS.md`](dice-storage-sparql/AGENTS.md) and [`docs/design/sparql-backend.md`](docs/design/sparql-backend.md) |
 | `dice-integration-tests` | Test-only: the cross-feature end-to-end canonical-flow harness |
 | `dice-mcp-autoconfigure` | Spring Boot auto-configuration that exports `DiceMcpTools` over MCP via embabel-agent when `embabel.dice.mcp.enabled=true` |
 | `build-support` | Not published: the program that writes and checks the public API listings, and its tests |

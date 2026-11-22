@@ -434,6 +434,8 @@
             <modules>
                 <module>dice-integration-tests</module>
                 <module>dice-user-guide</module>
+                <module>dice-storage-sparql</module>
+                <module>dice-starter-sparql</module>
                 <module>build-support</module>
             </modules>
         </profile>

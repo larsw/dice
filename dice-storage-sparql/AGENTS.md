@@ -30,6 +30,8 @@ over HTTP, or a TDB2 dataset in process. The design and its measurements are in
   confidence and entity-graph walks as SPARQL.
 - `PropositionVectorIndex`, `LuceneVectorIndex`, `JenaVectorQueryIndex` — the optional nearest-neighbour
   index: Lucene beside the store, or the store's own jena-vector index asked through `vec:query`.
+- `SparqlGraphRag` — EXPERIMENTAL graph-expanded retrieval through jena-graphrag's `gr:ppr`
+  (`repository.graphRag()`); the store must serve the profile in `SparqlGraphRag.PROFILE_TURTLE`.
 - `SparqlVocabulary` — the layout version stamped in the dataset, and the upgrade from version 1.
 
 ## Rules that keep it correct
@@ -50,8 +52,9 @@ over HTTP, or a TDB2 dataset in process. The design and its measurements are in
 (`FusekiTestServer`), with no Docker. The secondary stores run DICE's conformance suites
 (`SparqlStoreContractTests.kt`). `SparqlBenchmarkTest` is off unless `-Ddice.bench=true`.
 
-The jena-vector tests (`SparqlJenaVectorIndexTest.kt`) need jena-vector on the test classpath, which only the
-profile `jena-vector` adds; without it they skip. jena-vector is not published, so install it first from
+The jena-vector tests (`SparqlJenaVectorIndexTest.kt`) and the jena-graphrag tests (`SparqlGraphRagTest.kt`)
+need those libraries on the test classpath, which only the profile `jena-vector` adds; without it they skip.
+jena-graphrag is not published either: install it from a local checkout (`./mvnw install`). jena-vector is not published, so install it first from
 [larsw/jena-vector-module](https://github.com/larsw/jena-vector-module):
 `./mvnw -B -pl dice-storage-sparql -Pjena-vector test`. No main or test code refers to jena-vector classes:
 the main code sends `vec:query` in SPARQL, and the tests build vector datasets from assembler descriptions

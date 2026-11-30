@@ -64,7 +64,7 @@ val entities = SparqlNamedEntityDataRepository(connector, dataDictionary)
 | Spring Boot wiring | `SparqlStorageAutoConfiguration` | Embedded and remote contexts with DICE's own auto-configuration present |
 
 Tests run against an embedded Fuseki (`jena-fuseki-main`) on a random port, over the real SPARQL
-protocol, with no Docker: `./mvnw -B -pl dice-storage-sparql test` (338 tests; the opt-in benchmark, the cases that apply only to after-the-cut vector stores and the jena-vector tests skip, 39 in all; with `-Pjena-vector`, 8 skip).
+protocol, with no Docker: `./mvnw -B -pl dice-storage-sparql test` (343 tests; the opt-in benchmark, the cases that apply only to after-the-cut vector stores and the jena-vector and jena-graphrag tests skip, 44 in all; with `-Pjena-vector`, 8 skip).
 
 ## The RDF model
 
@@ -278,6 +278,43 @@ DICE has no compile dependency on jena-vector, which is not published. Its tests
 `jena-vector` (after installing jena-vector locally): the filtered-vector contract embedded and over HTTP, plus
 index behaviour (writes, deletes, clears, context filter, fallback, rollback, dimension check). Checked once by
 hand against the Docker image and a real Qdrant 1.20.2.
+
+### Graph-expanded retrieval: jena-graphrag
+
+EXPERIMENTAL. jena-graphrag (a companion to jena-vector, not yet published) adds personalized PageRank to a jena-vector
+store as the `gr:ppr` property function. `SparqlPropositionRepository.graphRag()` returns a `SparqlGraphRag`,
+whose `findRelated(question, contextId, topK, seeds)` uses it to rank a context's propositions:
+
+- **Seeds:** the question's nearest propositions in the context (5 by default), through jena-vector.
+- **Walk:** score spreads from the seeds along `dice:mentionsEntity` to entities, back to every proposition of
+  the context that mentions them, and between entities along the relationships in `urn:dice:kg` (any predicate
+  under `https://embabel.com/dice/rel/`). A proposition that shares no words with the question but mentions the
+  same entities as one that does ranks high, where similarity search alone would miss it.
+- **Scope:** seeds come from the context's graph, and the walk reads that graph and the entity graph only, so
+  other contexts are never reached. Only `ACTIVE` propositions are returned by default; the walk passes through
+  all of them.
+- **Scores** are PageRank mass, comparable within one call, not similarities.
+
+The store needs a `gr:GraphDataset` around its `vec:VectorDataset`, with the profile in
+`SparqlGraphRag.PROFILE_TURTLE` (`dice:graphrag`). The first call checks it with `gr:hasProfile` and fails if the
+store lacks jena-graphrag or the profile, rather than reading `gr:ppr` as a triple pattern that matches nothing.
+With jena-graphrag's Docker image the profile comes from environment variables:
+
+```
+VECTOR_PREDICATES=https://embabel.com/dice/ns#embedding
+GRAPH_PROFILE=https://embabel.com/dice/ns#graphrag
+GRAPH_EDGES=https://embabel.com/dice/ns#mentionsEntity
+GRAPH_EDGE_NAMESPACES=https://embabel.com/dice/rel/
+GRAPH_INCLUDE_GRAPHS=urn:dice:kg
+GRAPH_SEED_PREDICATES=https://embabel.com/dice/ns#embedding
+GRAPH_RESULT_CLASSES=https://embabel.com/dice/ns#Proposition
+```
+
+On 2WikiMultiHopQA, the same walk over passages raised passage recall@5 from 74 to 95 against dense retrieval
+alone (jena-graphrag's `bench/README.md`, with its caveats). Its tests (`SparqlGraphRagTest`) run under the
+same `jena-vector` profile, after installing jena-graphrag locally: multi-hop over shared entities, relationships
+in the entity graph, context confinement, the status filter, and the start-up check. It is not yet wired into
+auto-configuration or the MCP tools.
 
 ## Disk growth and compaction
 

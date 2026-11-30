@@ -19,6 +19,7 @@
         <jena.version>6.2.0</jena.version>
         <!-- jena-vector (github.com/larsw/jena-vector-module) is not published: install it locally to use -Pjena-vector -->
         <jena-vector.version>0.1.0-SNAPSHOT</jena-vector.version>
+        <jena-graphrag.version>0.1.0-SNAPSHOT</jena-graphrag.version>
     </properties>
 
     <dependencies>
@@ -210,6 +211,13 @@
                     <groupId>org.apache.jena</groupId>
                     <artifactId>jena-vector</artifactId>
                     <version>${jena-vector.version}</version>
+                    <scope>test</scope>
+                </dependency>
+                <!-- For SparqlGraphRag's tests: (cd jena-graphrag && ./mvnw install). -->
+                <dependency>
+                    <groupId>org.apache.jena</groupId>
+                    <artifactId>jena-graphrag</artifactId>
+                    <version>${jena-graphrag.version}</version>
                     <scope>test</scope>
                 </dependency>
             </dependencies>

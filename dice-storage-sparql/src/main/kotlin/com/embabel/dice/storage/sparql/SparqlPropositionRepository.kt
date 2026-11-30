@@ -143,6 +143,17 @@ class SparqlPropositionRepository @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Graph-expanded retrieval through jena-graphrag's `gr:ppr`, for a store serving the graph profile
+     * [profile] ([SparqlGraphRag.PROFILE_TURTLE]). Needs an embedding service.
+     */
+    @ApiStatus.Experimental
+    @JvmOverloads
+    fun graphRag(profile: String = SparqlGraphRag.DEFAULT_PROFILE): SparqlGraphRag {
+        val e = checkNotNull(embeddingService) { "Graph retrieval embeds the question, so it needs an embedding service" }
+        return SparqlGraphRag(sparql, { text: String -> e.embed(text) }, ::hydrate, profile)
+    }
+
     /** Query, count, keyword match and (with an embedding service) similarity search held to a scope and a budget. */
     @ApiStatus.Experimental
     fun scopedReads(): ScopedReads = SparqlScopedReads(sparql, ::hydrate, embeddingService?.let { e -> { text: String -> e.embed(text) } }, decayInQuery)

@@ -49,6 +49,22 @@ object JenaVectorTestSupport {
         <urn:test:index> a vec:InMemoryIndex ; vec:dimension $dimension ; vec:metric "cosine" .
     """.trimIndent()
 
+    /** Whether jena-graphrag is on the test classpath (the Maven profile `jena-vector` adds it). */
+    @JvmStatic
+    fun isGraphRagAvailable(): Boolean = runCatching { Class.forName("org.apache.jena.query.graphrag.GraphRag") }.isSuccess
+
+    /** A vector dataset with [SparqlGraphRag.PROFILE_TURTLE] as its graph profile, as a store would serve it. */
+    fun graphRagDataset(dimension: Int = DIMENSION): Dataset {
+        val description = description(dimension) + "\n\n" + SparqlGraphRag.PROFILE_TURTLE + """
+
+            <urn:test:graphrag> a <http://jena.apache.org/graphrag#GraphDataset> ;
+                <http://jena.apache.org/graphrag#dataset> <urn:test:dataset> ;
+                <http://jena.apache.org/graphrag#profile> <${SparqlGraphRag.DEFAULT_PROFILE}> .
+        """.trimIndent()
+        val model = ModelFactory.createDefaultModel().read(StringReader(description), null, "TTL")
+        return DatasetFactory.assemble(model.getResource("urn:test:graphrag"))
+    }
+
     /** A new vector dataset over in-memory TDB2, with an exact in-memory index. */
     fun dataset(dimension: Int = DIMENSION): Dataset {
         val model = ModelFactory.createDefaultModel().read(StringReader(description(dimension)), null, "TTL")
